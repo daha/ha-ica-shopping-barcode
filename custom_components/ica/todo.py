@@ -109,6 +109,7 @@ class IcaTodoListEntity(CoordinatorEntity[IcaDataUpdateCoordinator], TodoListEnt
             async with map_ica_errors(self.hass, self._entry):
                 row = self._row(item.uid or "")
                 await self._client.update_item(
+                    self.coordinator.list_id,
                     row,
                     text=item.summary,
                     is_checked=(
@@ -133,7 +134,7 @@ class IcaTodoListEntity(CoordinatorEntity[IcaDataUpdateCoordinator], TodoListEnt
             for uid in uids:
                 try:
                     async with map_ica_errors(self.hass, self._entry):
-                        await self._client.remove_item(uid)
+                        await self._client.remove_item(self.coordinator.list_id, uid)
                 except HomeAssistantError as err:
                     if first_error is None:
                         first_error = err
