@@ -21,12 +21,14 @@ USER_AGENT = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15"
 )
 
-# Web shopping-list service (ica.se) — the API our account actually uses.
-#   list all:   GET    {SHOPPING_LIST_BASE}/list/all
-#   add row:    POST   {SHOPPING_LIST_BASE}/list/{list_id}/row
-#   update row: PUT    {SHOPPING_LIST_BASE}/row/{row_id}  (Phase 2: check; full row)
-#   delete row: DELETE {SHOPPING_LIST_BASE}/row/{row_id}  (Phase 2: no body)
-SHOPPING_LIST_BASE = f"{API_BASE}/sverige/digx/shopping-list/v1/api"
+# Mobile shopping-list service (the one the ICA app uses). The ica.se web
+# list API (digx/shopping-list/v1/api) was removed by ICA in late 2026.
+#   all lists:  GET  {SHOPPING_LISTS_URL}  -> {"shoppingLists": [...]}
+#   row writes: POST {SHOPPING_LISTS_URL}/{list offlineId}/sync with
+#               createdRows / changedRows (whole row) / deletedRows (row offlineIds)
+SHOPPING_LISTS_URL = (
+    f"{API_BASE}/sverige/digx/mobile/shoppinglistservice/v1/shoppinglists"
+)
 # Product service (EAN/GTIN lookup) — GET {PRODUCT_URL}/{ean}.
 # Returns name + articleId + articleGroupId + expandedArticleGroupId, i.e.
 # everything needed to categorise the row; no separate article-search is needed.

@@ -1,24 +1,25 @@
-"""ICA product and web shopping-list API client (no Home Assistant imports)."""
+"""ICA product and mobile shopping-list API client (no Home Assistant imports)."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import aiohttp
 
 from .auth import IcaAuth
-from .const import ARTICLE_GROUPS_URL, PRODUCT_URL, SHOPPING_LIST_BASE, USER_AGENT
+from .const import ARTICLE_GROUPS_URL, PRODUCT_URL, SHOPPING_LISTS_URL, USER_AGENT
 from .exceptions import (
     IcaAuthError,
     IcaConnectionError,
     IcaError,
     IcaGatewayBlockedError,
 )
-from .models import Product, ShoppingList, ShoppingListItem
+from .models import Product, ShoppingList, ShoppingListItem, utc_timestamp
 
 
 class IcaClient:
-    """Async client for ICA product lookup and web shopping-list operations."""
+    """Async client for ICA product lookup and mobile shopping-list operations."""
 
     def __init__(self, session: aiohttp.ClientSession, auth: IcaAuth) -> None:
         self._session = session
@@ -54,9 +55,9 @@ class IcaClient:
         return self._article_groups
 
     async def get_lists(self) -> list[ShoppingList]:
-        data = await self._request("GET", f"{SHOPPING_LIST_BASE}/list/all")
-        # The web API returns a bare JSON array of lists.
-        return [ShoppingList.from_api(item) for item in (data or [])]
+        data = await self._request("GET", SHOPPING_LISTS_URL)
+        lists = (data or {}).get("shoppingLists") or []
+        return [ShoppingList.from_api(item) for item in lists]
 
     async def get_list(self, list_id: str) -> ShoppingList:
         for lst in await self.get_lists():
@@ -65,47 +66,49 @@ class IcaClient:
         raise IcaError(f"Shopping list {list_id} not found")
 
     async def add_item(
-        self, list_id: str, text: str, article: dict[str, Any] | None = None
-    ) -> ShoppingListItem:
-        body: dict[str, Any] = {"isStriked": False, "quantity": {}, "text": text}
-        if article is not None:
-            body["article"] = article
-        data = await self._request(
-            "POST", f"{SHOPPING_LIST_BASE}/list/{list_id}/row", json=body
-        )
-        if data is None:
-            raise IcaError(f"ICA API returned no data adding row to list {list_id}")
-        return ShoppingListItem.from_api(data)
+        self, list_id: str, text: str, fields: dict[str, Any] | None = None
+    ) -> None:
+        """Add a row. `fields` carries product data (see `Product.to_row_fields`).
+
+        `sourceId` -1 marks a row created by a client rather than from an
+        offer or recipe; ICA assigns the numeric row id itself.
+        """
+        row: dict[str, Any] = {
+            "offlineId": str(uuid.uuid4()).upper(),
+            "productName": text,
+            "isStrikedOver": False,
+            "sourceId": -1,
+            "recipes": [],
+            "latestChange": utc_timestamp(),
+            **(fields or {}),
+        }
+        await self._sync(list_id, {"createdRows": [row]})
 
     async def update_item(
         self,
+        list_id: str,
         item: ShoppingListItem,
         *,
         text: str | None = None,
         is_checked: bool | None = None,
-    ) -> ShoppingListItem:
+    ) -> None:
         """Update a row's text and/or checked state.
 
-        ICA REPLACES the row, so the complete payload is sent back with only
-        the requested fields changed — see `ShoppingListItem.to_updated_row`.
+        The complete row is sent back with only the requested fields changed
+        (see `ShoppingListItem.to_updated_row`), so its category survives.
         """
-        body = item.to_updated_row(text=text, is_checked=is_checked)
-        data = await self._request(
-            "PUT", f"{SHOPPING_LIST_BASE}/row/{item.id}", json=body
-        )
-        if data is None:
-            raise IcaError(f"ICA API returned no data updating row {item.id}")
-        return ShoppingListItem.from_api(data)
+        row = item.to_updated_row(text=text, is_checked=is_checked)
+        await self._sync(list_id, {"changedRows": [row]})
 
-    async def remove_item(self, item_id: str) -> None:
-        """Delete a row.
+    async def remove_item(self, list_id: str, item_id: str) -> None:
+        """Delete a row by its offlineId."""
+        await self._sync(list_id, {"deletedRows": [item_id]})
 
-        A 404 is treated as success: the row is already gone, which is the
-        end state the caller asked for (rows can vanish via the ICA app
-        between our poll and this call).
-        """
+    async def _sync(self, list_id: str, payload: dict[str, Any]) -> None:
+        """POST a row change set. The response body (the list) is not used:
+        callers re-read the list after every write."""
         await self._request(
-            "DELETE", f"{SHOPPING_LIST_BASE}/row/{item_id}", allow_404=True
+            "POST", f"{SHOPPING_LISTS_URL}/{list_id}/sync", json=payload
         )
 
     async def _request(
