@@ -21,6 +21,18 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def async_create_gateway_blocked_issue(hass: HomeAssistant) -> None:
+    """Raise the repair issue telling the user ICA is blocking this network."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_GATEWAY_BLOCKED,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_GATEWAY_BLOCKED,
+    )
+
+
 class IcaDataUpdateCoordinator(DataUpdateCoordinator[ShoppingList]):
     """Polls a single ICA shopping list."""
 
@@ -46,14 +58,7 @@ class IcaDataUpdateCoordinator(DataUpdateCoordinator[ShoppingList]):
         try:
             data = await self.client.get_list(self.list_id)
         except IcaGatewayBlockedError as err:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                ISSUE_GATEWAY_BLOCKED,
-                is_fixable=False,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key=ISSUE_GATEWAY_BLOCKED,
-            )
+            async_create_gateway_blocked_issue(self.hass)
             raise UpdateFailed(str(err)) from err
         except IcaAuthError as err:
             # Surfaces the HA reauth flow (spec: hard 401 -> reauth).

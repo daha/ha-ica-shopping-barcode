@@ -216,3 +216,19 @@ async def test_setup_repoint_connection_error_retries(hass: HomeAssistant) -> No
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_setup_repoint_gateway_blocked_creates_repair_issue(
+    hass: HomeAssistant,
+) -> None:
+    # A 403 at startup must still tell the user WHY setup keeps retrying.
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ica.IcaClient.get_lists",
+        AsyncMock(side_effect=IcaGatewayBlockedError("403")),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_GATEWAY_BLOCKED) is not None

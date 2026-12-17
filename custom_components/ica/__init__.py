@@ -19,7 +19,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import IcaClient, IcaError
 from .api.auth import IcaAuth, IcaToken
-from .api.exceptions import IcaAuthError
+from .api.exceptions import IcaAuthError, IcaGatewayBlockedError
 from .const import (
     CONF_LIST_ID,
     CONF_LIST_TITLE,
@@ -29,7 +29,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
 )
-from .coordinator import IcaDataUpdateCoordinator
+from .coordinator import IcaDataUpdateCoordinator, async_create_gateway_blocked_issue
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -100,6 +100,9 @@ async def _async_resolve_list_id(
         lists = await client.get_lists()
     except IcaAuthError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
+    except IcaGatewayBlockedError as err:
+        async_create_gateway_blocked_issue(hass)
+        raise ConfigEntryNotReady(str(err)) from err
     except IcaError as err:
         raise ConfigEntryNotReady(str(err)) from err
     if any(lst.id == stored for lst in lists):
