@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -30,6 +31,20 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _log_cannot_connect(step: str, err: IcaError) -> None:
+    """Log why ICA could not be reached: the UI only shows "cannot connect".
+
+    The underlying transport error (DNS, TLS, timeout, non-JSON reply...) is
+    chained as ``__cause__``, so include it too.
+    """
+    cause = err.__cause__
+    detail = f" (caused by {type(cause).__name__}: {cause})" if cause else ""
+    _LOGGER.warning("ICA %s failed: %s: %s%s", step, type(err).__name__, err, detail)
+
 
 USER_SCHEMA = vol.Schema(
     {
@@ -60,7 +75,8 @@ class IcaConfigFlow(ConfigFlow, domain=DOMAIN):
             token = await IcaAuth(session).login(personnummer, password)
         except IcaAuthError:
             return None, {"base": "invalid_auth"}
-        except IcaError:
+        except IcaError as err:
+            _log_cannot_connect("login", err)
             return None, {"base": "cannot_connect"}
         return token, {}
 
@@ -77,7 +93,8 @@ class IcaConfigFlow(ConfigFlow, domain=DOMAIN):
                 client = IcaClient(session, IcaAuth(session, token=token))
                 try:
                     lists = await client.get_lists()
-                except IcaError:
+                except IcaError as err:
+                    _log_cannot_connect("fetching shopping lists", err)
                     errors["base"] = "cannot_connect"
                 else:
                     self._token = token

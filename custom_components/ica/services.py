@@ -102,7 +102,7 @@ async def _add_deduped(
     runtime: IcaRuntimeData,
     target: ShoppingList,
     name: str,
-    article: dict[str, Any] | None = None,
+    fields: dict[str, Any] | None = None,
 ) -> bool:
     """Add an item unless an UNCHECKED case-insensitive name match exists.
 
@@ -110,7 +110,7 @@ async def _add_deduped(
     """
     if target.has_active_item(name):
         return False
-    await runtime.client.add_item(target.id, name, article=article)
+    await runtime.client.add_item(target.id, name, fields=fields)
     if target.id == runtime.coordinator.list_id:
         await runtime.coordinator.async_request_refresh()
     return True
@@ -151,14 +151,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
             if product is not None:
                 name = product.name
                 found = True
-                # The EAN lookup already carries the article group ids, so build
-                # the article inline — ICA files the row in the right category.
-                article = product.to_row_article()
+                # The EAN lookup already carries the category ids, so ICA files
+                # the row in the right aisle without a separate article search.
+                fields = product.to_row_fields()
             else:
                 name = f"{UNKNOWN_ITEM_PREFIX} {ean}"
                 found = False
-                article = None
-            added = await _add_deduped(runtime, target, name, article=article)
+                fields = None
+            added = await _add_deduped(runtime, target, name, fields=fields)
             category = await _category_of(runtime, product)
         return {
             "found": found,

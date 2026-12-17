@@ -409,3 +409,18 @@ nothing — so it cannot report whether the refresh actually happened.
 - Response: `{list, items, unchecked}` — the list name, its total row count,
   and how many are still unbought — enough to see at a glance whether the local
   copy is current.
+
+## 2026-12-17: web list API removed, moved to the mobile shoppinglistservice
+
+This section supersedes the web shopping-list API sections above (the `…/digx/shopping-list/v1/api/…` endpoints and the `get_lists`/row descriptions).
+
+- **Evidence.** Every `apimgw-pub.ica.se/sverige/digx/shopping-list/v1/api/*` path now returns 404 even without a token, so the route is gone. In HA the user saw this as "Could not reach ICA". `GET …/mobile/shoppinglistservice/v1/shoppinglists` with the user's token returned their lists.
+- **Reading.** `GET {SHOPPING_LISTS_URL}` returns `{"shoppingLists": […]}`. A list is addressed by its `offlineId`, has `title`, and has rows with `productName`, `isStrikedOver`, `articleGroupId` and `articleGroupIdExtended`.
+- **Writing.** `POST {SHOPPING_LISTS_URL}/{list offlineId}/sync` takes three keys:
+  - `createdRows`: a new row has an upper-case UUID `offlineId`, `sourceId: -1`, and for a product `productEan` plus both group ids.
+  - `changedRows`: the whole row, mutated.
+  - `deletedRows`: the row `offlineId`s.
+  
+  The sync response is not used; callers re-read the list.
+- **Existing entries.** Setup repoints a stored web list id to the mobile `offlineId` when exactly one list title matches. Otherwise setup fails with `list_repoint_failed` and the user re-adds the integration.
+- Plan: `docs/superpowers/plans/2026-12-17-mobile-shopping-list-api.md`.

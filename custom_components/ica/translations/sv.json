@@ -74,6 +74,9 @@
     },
     "refresh_failed": {
       "message": "Kunde inte uppdatera ICA-inköpslistan: {error}"
+    },
+    "list_repoint_failed": {
+      "message": "Inköpslistan \"{title}\" hittades inte på ditt ICA-konto. Ta bort ICA-integrationen och lägg till den igen."
     }
   },
   "services": {

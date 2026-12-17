@@ -51,7 +51,12 @@ async def _setup(hass: HomeAssistant, items: list[ShoppingListItem]) -> str:
     )
     entry.add_to_hass(hass)
     lst = ShoppingList(id="G1", name="Inköpslista", items=items)
-    with patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)):
+    with (
+        patch(
+            "custom_components.ica.IcaClient.get_lists", AsyncMock(return_value=[lst])
+        ),
+        patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     entity_ids = hass.states.async_entity_ids("todo")
@@ -128,10 +133,11 @@ async def test_check_off_item_preserves_the_rest_of_the_row(
 ) -> None:
     row = ShoppingListItem.from_api(
         {
-            "id": "R1",
-            "text": "Mjölk",
-            "isStriked": False,
-            "article": {"id": 11103, "group": {"id": 10}},
+            "offlineId": "R1",
+            "productName": "Mjölk",
+            "isStrikedOver": False,
+            "articleGroupId": 10,
+            "articleGroupIdExtended": 32,
         }
     )
     entity_id = await _setup(hass, [row])
@@ -149,9 +155,10 @@ async def test_check_off_item_preserves_the_rest_of_the_row(
             blocking=True,
         )
     args, kwargs = update.await_args
-    assert args[0].id == "R1"
+    assert args[0] == "G1"
+    assert args[1].id == "R1"
     # The client is handed the ROW, so the untouched fields ride along.
-    assert args[0].raw["article"] == {"id": 11103, "group": {"id": 10}}
+    assert args[1].raw["articleGroupIdExtended"] == 32
     assert kwargs["is_checked"] is True
     refresh.assert_awaited_once()
 
@@ -172,7 +179,8 @@ async def test_rename_item(hass: HomeAssistant) -> None:
             target={"entity_id": entity_id},
             blocking=True,
         )
-    _, kwargs = update.await_args
+    args, kwargs = update.await_args
+    assert args[0] == "G1"
     assert kwargs["text"] == "Mjölk"
     assert kwargs["is_checked"] is True  # a rename must not uncheck the row
 
@@ -216,7 +224,7 @@ async def test_remove_item(hass: HomeAssistant) -> None:
             target={"entity_id": entity_id},
             blocking=True,
         )
-    remove.assert_awaited_once_with("R1")
+    remove.assert_awaited_once_with("G1", "R1")
     refresh.assert_awaited_once()
 
 
@@ -245,7 +253,7 @@ async def test_delete_multiple_items(hass: HomeAssistant) -> None:
             target={"entity_id": entity_id},
             blocking=True,
         )
-    assert remove.await_args_list == [call("R1"), call("R2")]
+    assert remove.await_args_list == [call("G1", "R1"), call("G1", "R2")]
     refresh.assert_awaited_once()
 
 
@@ -274,7 +282,11 @@ async def test_delete_partial_failure_still_refreshes(hass: HomeAssistant) -> No
     ):
         await entity.async_delete_todo_items(["R1", "R2", "R3"])
     # All three uids were attempted, not just the one that failed.
-    assert remove.await_args_list == [call("R1"), call("R2"), call("R3")]
+    assert remove.await_args_list == [
+        call("G1", "R1"),
+        call("G1", "R2"),
+        call("G1", "R3"),
+    ]
     refresh.assert_awaited_once()
 
 

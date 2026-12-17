@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import UTC
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from custom_components.ica.api import IcaError
 from custom_components.ica.api.auth import IcaToken
+from custom_components.ica.api.exceptions import IcaConnectionError
 from custom_components.ica.api.models import ShoppingList
 from custom_components.ica.const import (
     CONF_LIST_ID,
@@ -64,7 +66,9 @@ async def test_full_user_flow(hass: HomeAssistant) -> None:
     assert CONF_TOKEN in result["data"]
 
 
-async def test_cannot_connect_on_base_ica_error(hass: HomeAssistant) -> None:
+async def test_cannot_connect_on_base_ica_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -85,6 +89,32 @@ async def test_cannot_connect_on_base_ica_error(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["errors"] == {"base": "cannot_connect"}
+    assert "boom" in caplog.text
+
+
+async def test_cannot_connect_on_login_logs_underlying_cause(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The UI only says "cannot connect"; the real reason must reach the log."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    try:
+        raise OSError("Name or service not known")
+    except OSError as cause:
+        err = IcaConnectionError("Cannot connect to host ims.icagruppen.se")
+        err.__cause__ = cause
+    with patch(
+        "custom_components.ica.config_flow.IcaAuth.login",
+        AsyncMock(side_effect=err),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PERSONNUMMER: "199001010000", CONF_PASSWORD: "secret"},
+        )
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "Cannot connect to host ims.icagruppen.se" in caplog.text
+    assert "Name or service not known" in caplog.text
 
 
 def _entry() -> MockConfigEntry:
