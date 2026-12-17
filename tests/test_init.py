@@ -10,6 +10,7 @@ from custom_components.ica.api.exceptions import IcaAuthError, IcaGatewayBlocked
 from custom_components.ica.api.models import ShoppingList, ShoppingListItem
 from custom_components.ica.const import (
     CONF_LIST_ID,
+    CONF_LIST_TITLE,
     CONF_TOKEN,
     DOMAIN,
     ISSUE_GATEWAY_BLOCKED,
@@ -20,16 +21,23 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 
-def _entry() -> MockConfigEntry:
+def _entry(list_id: str = "G1", title: str = "Inköpslista") -> MockConfigEntry:
     token = IcaToken("a", "r", datetime.now(UTC) + timedelta(hours=1), "c", "s", "sc")
     return MockConfigEntry(
         domain=DOMAIN,
         data={
             CONF_TOKEN: token.to_dict(),
-            CONF_LIST_ID: "G1",
-            "list_title": "Inköpslista",
+            CONF_LIST_ID: list_id,
+            CONF_LIST_TITLE: title,
         },
         entry_id="entry1",
+        unique_id=list_id,
+    )
+
+
+def _patch_lists(*lists: ShoppingList):  # type: ignore[no-untyped-def]
+    return patch(
+        "custom_components.ica.IcaClient.get_lists", AsyncMock(return_value=list(lists))
     )
 
 
@@ -42,7 +50,10 @@ async def test_setup_and_unload(hass: HomeAssistant) -> None:
         name="Inköpslista",
         items=[ShoppingListItem("R1", "Mjölk", False)],
     )
-    with patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)):
+    with (
+        _patch_lists(lst),
+        patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -62,9 +73,12 @@ async def test_setup_auth_error_triggers_reauth(hass: HomeAssistant) -> None:
     entry = _entry()
     entry.add_to_hass(hass)
 
-    with patch(
-        "custom_components.ica.IcaClient.get_list",
-        AsyncMock(side_effect=IcaAuthError("401")),
+    with (
+        _patch_lists(ShoppingList(id="G1", name="Inköpslista")),
+        patch(
+            "custom_components.ica.IcaClient.get_list",
+            AsyncMock(side_effect=IcaAuthError("401")),
+        ),
     ):
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -85,7 +99,10 @@ async def test_coordinator_gateway_blocked_and_recovery(hass: HomeAssistant) -> 
         name="Inköpslista",
         items=[ShoppingListItem("R1", "Mjölk", False)],
     )
-    with patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)):
+    with (
+        _patch_lists(lst),
+        patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -104,3 +121,98 @@ async def test_coordinator_gateway_blocked_and_recovery(hass: HomeAssistant) -> 
         await coordinator.async_refresh()
 
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_GATEWAY_BLOCKED) is None
+
+
+def _get_list_by_id(*lists: ShoppingList):  # type: ignore[no-untyped-def]
+    by_id = {lst.id: lst for lst in lists}
+
+    async def _get_list(self: object, list_id: str) -> ShoppingList:
+        return by_id[list_id]
+
+    return patch("custom_components.ica.IcaClient.get_list", _get_list)
+
+
+async def test_setup_keeps_known_list_id(hass: HomeAssistant) -> None:
+    entry = _entry("L-1", "Att handla")
+    entry.add_to_hass(hass)
+    lst = ShoppingList(id="L-1", name="Att handla")
+    with (
+        _patch_lists(lst),
+        _get_list_by_id(lst),
+        patch.object(hass.config_entries, "async_update_entry") as update,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert not [
+        c for c in update.call_args_list if CONF_LIST_ID in c.kwargs.get("data", {})
+    ]
+    assert entry.unique_id == "L-1"
+
+
+async def test_setup_repoints_list_by_title(hass: HomeAssistant) -> None:
+    # Entries created against the removed web API store its list GUID; the
+    # mobile API knows the same list under another id.
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    new = ShoppingList(id="L-1", name=" att handla ")
+    other = ShoppingList(id="L-2", name="Systembolaget")
+    with _patch_lists(other, new), _get_list_by_id(other, new):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_LIST_ID] == "L-1"
+    assert entry.unique_id == "L-1"
+    assert entry.runtime_data.coordinator.list_id == "L-1"
+
+
+async def test_setup_repoint_no_match_is_setup_error(hass: HomeAssistant) -> None:
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    with _patch_lists(ShoppingList(id="L-2", name="Systembolaget")):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.data[CONF_LIST_ID] == "OLD-GUID"
+
+
+async def test_setup_repoint_ambiguous_title_is_setup_error(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    with _patch_lists(
+        ShoppingList(id="L-1", name="Att handla"),
+        ShoppingList(id="L-3", name="att handla"),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.data[CONF_LIST_ID] == "OLD-GUID"
+
+
+async def test_setup_repoint_auth_error_triggers_reauth(hass: HomeAssistant) -> None:
+    # The stored refresh token may have hit its 90-day cap: that is a reauth,
+    # not a broken entry.
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ica.IcaClient.get_lists",
+        AsyncMock(side_effect=IcaAuthError("401")),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.async_get_active_flows(hass, {"reauth"})
+
+
+async def test_setup_repoint_connection_error_retries(hass: HomeAssistant) -> None:
+    entry = _entry("OLD-GUID", "Att handla")
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ica.IcaClient.get_lists",
+        AsyncMock(side_effect=IcaGatewayBlockedError("403")),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY

@@ -74,6 +74,9 @@
     },
     "refresh_failed": {
       "message": "Could not refresh the ICA shopping list: {error}"
+    },
+    "list_repoint_failed": {
+      "message": "Shopping list \"{title}\" was not found on your ICA account. Remove and re-add the ICA integration."
     }
   },
   "services": {

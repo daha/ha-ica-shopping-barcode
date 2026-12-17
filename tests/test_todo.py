@@ -51,7 +51,12 @@ async def _setup(hass: HomeAssistant, items: list[ShoppingListItem]) -> str:
     )
     entry.add_to_hass(hass)
     lst = ShoppingList(id="G1", name="Inköpslista", items=items)
-    with patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)):
+    with (
+        patch(
+            "custom_components.ica.IcaClient.get_lists", AsyncMock(return_value=[lst])
+        ),
+        patch("custom_components.ica.IcaClient.get_list", AsyncMock(return_value=lst)),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     entity_ids = hass.states.async_entity_ids("todo")
